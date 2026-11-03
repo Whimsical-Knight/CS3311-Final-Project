@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS saved_graphs (
   CHECK (jsonb_array_length(x_values) = jsonb_array_length(y_values))
 );
 
+ALTER TABLE saved_graphs
+  ADD COLUMN IF NOT EXISTS saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
 CREATE INDEX IF NOT EXISTS saved_graphs_user_saved_at_idx
   ON saved_graphs (user_id, saved_at DESC);
 
@@ -36,6 +39,9 @@ CREATE TABLE IF NOT EXISTS datasets (
   CHECK (jsonb_typeof(y_values) = 'array'),
   CHECK (jsonb_array_length(x_values) = jsonb_array_length(y_values))
 );
+
+ALTER TABLE datasets
+  ADD COLUMN IF NOT EXISTS saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE INDEX IF NOT EXISTS datasets_user_saved_at_idx
   ON datasets (user_id, saved_at DESC);
