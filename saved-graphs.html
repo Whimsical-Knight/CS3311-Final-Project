@@ -4,11 +4,12 @@
   <!-- Page metadata and shared scripts/styles used on every app page. -->
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="View and manage your saved Data Unicorn graphs.">
-  <title>Saved Graphs | Data Unicorn</title>
+  <meta name="description" content="View and manage your saved Data Unicorn graphs and datasets.">
+  <title>Saved Data | Data Unicorn</title>
   <link rel="icon" type="image/png" href="image/favicon.png">
   <link rel="stylesheet" href="style.css">
   <script src="code.js" defer></script>
+  <script src="api.js" defer></script>
   <script src="saved-graphs.js" defer></script>
 </head>
 <body>
@@ -22,20 +23,37 @@
         <span>Data Unicorn</span>
       </a>
       <p class="eyebrow">Your workspace</p>
-      <h1 id="saved-graphs-title">Saved graphs</h1>
-      <p>Keep graphs close by and reopen them whenever you need.</p>
+      <h1 id="saved-graphs-title">Saved graphs &amp; datasets</h1>
+      <p>Keep your graphs and datasets available wherever you log in.</p>
     </section>
 
     <!-- JavaScript fills the list, shows its empty state, and handles graph actions. -->
-    <section class="page-content" aria-label="Saved graphs">
-      <p class="page-status" id="saved-graphs-status" role="status" aria-live="polite"></p>
-      <div class="saved-graphs-list" id="saved-graphs-list"></div>
-      <div class="empty-state" id="saved-graphs-empty" hidden>
-        <h2>No saved graphs yet</h2>
-        <p>Create a graph on the home page and save it here for later.</p>
-        <a class="primary-button button-link" href="index.html">Create a graph</a>
+    <section class="page-content" aria-label="Saved graphs and datasets">
+      <div class="empty-state" id="saved-data-login" hidden>
+        <h2>Log in to access your saved data</h2>
+        <p>Saved graphs and datasets are linked to your account and available across devices.</p>
+        <a class="primary-button button-link" href="profile.html">Create an account or log in</a>
       </div>
-      <p class="storage-note">Saved graphs are kept in this browser only. Clearing this browser's site data will remove them.</p>
+      <p class="page-status" id="saved-graphs-status" role="status" aria-live="polite"></p>
+      <div id="saved-data-content" hidden>
+        <section class="saved-data-section" aria-labelledby="saved-graphs-heading">
+          <h2 id="saved-graphs-heading">Graphs</h2>
+          <div class="saved-graphs-list" id="saved-graphs-list"></div>
+          <div class="empty-state" id="saved-graphs-empty" hidden>
+            <p>No saved graphs yet.</p>
+            <a class="primary-button button-link" href="index.html">Create a graph</a>
+          </div>
+        </section>
+        <section class="saved-data-section" aria-labelledby="saved-datasets-heading">
+          <h2 id="saved-datasets-heading">Datasets</h2>
+          <div class="saved-datasets-list" id="saved-datasets-list"></div>
+          <div class="empty-state" id="saved-datasets-empty" hidden>
+            <p>No saved datasets yet.</p>
+            <a class="primary-button button-link" href="index.html">Create a dataset</a>
+          </div>
+        </section>
+      </div>
+      <p class="storage-note">Your saved graphs and datasets are stored with your account on the server.</p>
       <a class="text-link page-back-link" href="index.html">Back to graphing <span aria-hidden="true">→</span></a>
     </section>
   </main>
@@ -44,14 +62,12 @@
   <footer class="site-footer"><p>May the whimsy be with you!</p></footer>
 
   <button id="menuButton" class="menu-button" type="button"
-    aria-label="Toggle navigation menu" aria-controls="sidebar" aria-expanded="false"
-    onclick="toggleNav()">
+    aria-label="Toggle navigation menu" aria-controls="site-navigation" aria-expanded="false">
     <span id="menuIcon">☰</span>
   </button>
-  <nav id="sidebar" class="sidebar" aria-label="Main navigation">
+  <nav id="site-navigation" class="site-navigation" aria-label="Main navigation">
     <a href="index.html">Home</a>
-    <a href="index.html#stats">Basic statistics</a>
-    <a href="saved-graphs.html" aria-current="page">Saved graphs</a>
+    <a href="saved-graphs.html" aria-current="page">Saved data</a>
     <a href="profile.html">Profile</a>
   </nav>
 </body>

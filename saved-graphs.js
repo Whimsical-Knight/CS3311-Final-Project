@@ -1,132 +1,110 @@
-const SAVED_GRAPHS_STORAGE_KEY = "data-unicorn-saved-graphs";
-const PENDING_GRAPH_STORAGE_KEY = "data-unicorn-pending-graph";
-
 const graphsList = document.getElementById("saved-graphs-list");
-const emptyState = document.getElementById("saved-graphs-empty");
+const datasetsList = document.getElementById("saved-datasets-list");
 const statusMessage = document.getElementById("saved-graphs-status");
+const loginNotice = document.getElementById("saved-data-login");
+const savedDataContent = document.getElementById("saved-data-content");
 
-// Read and validate the locally stored list before using its graph records.
-function readGraphs() {
-  const graphs = JSON.parse(localStorage.getItem(SAVED_GRAPHS_STORAGE_KEY) || "[]");
-  if (!Array.isArray(graphs)) {
-    throw new TypeError("Saved graph storage must contain a list.");
-  }
-  if (graphs.some(graph =>
-    !graph || typeof graph.id !== "string" || typeof graph.name !== "string" ||
-    !Array.isArray(graph.xValues) || !Array.isArray(graph.yValues) ||
-    graph.xValues.length !== graph.yValues.length
-  )) {
-    throw new TypeError("Saved graph storage contains an invalid graph.");
-  }
-  return graphs;
-}
-
-// Build one safe, accessible card with graph details and its available actions.
-function makeGraphCard(graph) {
+function makeRecordCard(record, kind) {
   const card = document.createElement("article");
   card.className = "saved-graph-card";
 
-  const heading = document.createElement("h2");
-  heading.textContent = graph.name;
+  const heading = document.createElement("h3");
+  heading.textContent = record.name;
 
+  const savedDate = new Date(record.savedAt);
   const date = document.createElement("p");
   date.className = "saved-graph-date";
-  const savedDate = new Date(graph.savedAt);
   date.textContent = Number.isNaN(savedDate.getTime())
     ? "Saved date unavailable"
     : `Saved ${savedDate.toLocaleString()}`;
 
   const detail = document.createElement("p");
-  detail.textContent = `${graph.xValues.length} plotted data points`;
-
-  const chartType = document.createElement("p");
-  chartType.className = "saved-graph-type";
-  const chartTypes = {
-    scatter: "Scatter plot",
-    line: "Line chart",
-    bar: "Bar chart",
-    histogram: `Histogram of ${(graph.histogramAxis || "x").toUpperCase()} values`
-  };
-  chartType.textContent = chartTypes[graph.chartType] || "Line chart";
+  detail.textContent = kind === "graph"
+    ? `${record.pointCount} plotted data points · ${record.chartType} chart`
+    : `${record.pointCount} rows · ${record.xLabel} / ${record.yLabel}`;
 
   const actions = document.createElement("div");
   actions.className = "page-actions";
 
-  const loadButton = document.createElement("button");
-  loadButton.className = "primary-button";
-  loadButton.type = "button";
-  loadButton.dataset.action = "load";
-  loadButton.dataset.graphId = graph.id;
-  loadButton.textContent = "Open graph";
+  const openButton = document.createElement("button");
+  openButton.className = "primary-button";
+  openButton.type = "button";
+  openButton.dataset.action = `open-${kind}`;
+  openButton.dataset.recordId = record.id;
+  openButton.textContent = kind === "graph" ? "Open graph" : "Load dataset";
 
   const deleteButton = document.createElement("button");
   deleteButton.className = "secondary-button";
   deleteButton.type = "button";
-  deleteButton.dataset.action = "delete";
-  deleteButton.dataset.graphId = graph.id;
+  deleteButton.dataset.action = `delete-${kind}`;
+  deleteButton.dataset.recordId = record.id;
   deleteButton.textContent = "Delete";
 
-  actions.append(loadButton, deleteButton);
-  card.append(heading, date, detail, chartType, actions);
+  actions.append(openButton, deleteButton);
+  card.append(heading, date, detail, actions);
   return card;
 }
 
-// Render every saved graph, or show a useful message if storage is invalid.
-function renderGraphs() {
+function renderRecords(graphs, datasets) {
+  graphsList.replaceChildren(...graphs.map(graph => makeRecordCard(graph, "graph")));
+  datasetsList.replaceChildren(...datasets.map(dataset => makeRecordCard(dataset, "dataset")));
+  document.getElementById("saved-graphs-empty").hidden = graphs.length > 0;
+  document.getElementById("saved-datasets-empty").hidden = datasets.length > 0;
+  statusMessage.textContent =
+    `${graphs.length} saved ${graphs.length === 1 ? "graph" : "graphs"} and ` +
+    `${datasets.length} saved ${datasets.length === 1 ? "dataset" : "datasets"}.`;
+}
+
+async function loadSavedData() {
+  statusMessage.textContent = "Loading your saved data…";
   try {
-    const graphs = readGraphs();
-    graphsList.replaceChildren(...graphs.map(makeGraphCard));
-    emptyState.hidden = graphs.length > 0;
-    statusMessage.textContent = graphs.length
-      ? `${graphs.length} saved ${graphs.length === 1 ? "graph" : "graphs"}.`
-      : "";
+    const { user } = await DataUnicornApi.get("/api/auth/me");
+    if (!user) {
+      loginNotice.hidden = false;
+      savedDataContent.hidden = true;
+      statusMessage.textContent = "";
+      return;
+    }
+
+    const [{ graphs }, { datasets }] = await Promise.all([
+      DataUnicornApi.get("/api/graphs"),
+      DataUnicornApi.get("/api/datasets")
+    ]);
+    loginNotice.hidden = true;
+    savedDataContent.hidden = false;
+    renderRecords(graphs, datasets);
   } catch (error) {
-    console.error("Unable to read saved graphs from browser storage.", error);
-    graphsList.replaceChildren();
-    emptyState.hidden = true;
-    statusMessage.textContent = "Could not read saved graphs. Browser storage may be unavailable or invalid.";
+    console.error("Unable to load saved account data.", error);
+    statusMessage.textContent = error.message;
   }
 }
 
-// Handle open/delete actions from any graph card using one delegated listener.
-graphsList.addEventListener("click", event => {
+async function handleRecordAction(event) {
   const button = event.target.closest("button[data-action]");
-  if (!button) {
+  if (!button) return;
+
+  const { action, recordId } = button.dataset;
+  if (action === "open-graph") {
+    window.location.href = `index.html?graph=${encodeURIComponent(recordId)}`;
+    return;
+  }
+  if (action === "open-dataset") {
+    window.location.href = `index.html?dataset=${encodeURIComponent(recordId)}`;
     return;
   }
 
+  const kind = action === "delete-graph" ? "graph" : "dataset";
+  button.disabled = true;
   try {
-    const graphs = readGraphs();
-    const selectedGraph = graphs.find(graph => graph.id === button.dataset.graphId);
-    if (!selectedGraph) {
-      statusMessage.textContent = "That saved graph could not be found.";
-      renderGraphs();
-      return;
-    }
-
-    if (button.dataset.action === "load") {
-      if (!Array.isArray(selectedGraph.xValues) || !Array.isArray(selectedGraph.yValues) ||
-          selectedGraph.xValues.length !== selectedGraph.yValues.length) {
-        statusMessage.textContent = "This saved graph has invalid coordinate data.";
-        return;
-      }
-      localStorage.setItem(PENDING_GRAPH_STORAGE_KEY, JSON.stringify(selectedGraph));
-      window.location.href = "index.html";
-      return;
-    }
-
-    if (button.dataset.action === "delete") {
-      localStorage.setItem(SAVED_GRAPHS_STORAGE_KEY, JSON.stringify(
-        graphs.filter(graph => graph.id !== selectedGraph.id)
-      ));
-      renderGraphs();
-      statusMessage.textContent = `"${selectedGraph.name}" was deleted.`;
-    }
+    await DataUnicornApi.delete(`/api/${kind === "graph" ? "graphs" : "datasets"}/${encodeURIComponent(recordId)}`);
+    await loadSavedData();
   } catch (error) {
-    console.error("Unable to update saved graphs in browser storage.", error);
-    statusMessage.textContent = "Could not update saved graphs. Browser storage may be unavailable.";
+    console.error(`Unable to delete saved ${kind}.`, error);
+    statusMessage.textContent = error.message;
+    button.disabled = false;
   }
-});
+}
 
-// Populate the saved-graphs page when its script loads.
-renderGraphs();
+graphsList.addEventListener("click", handleRecordAction);
+datasetsList.addEventListener("click", handleRecordAction);
+loadSavedData();

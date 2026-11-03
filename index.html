@@ -13,6 +13,7 @@
   <!-- Chart.js (this is for the graphing functionality)-->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <script src="api.js" defer></script>
   <script src="code.js" defer></script>
 </head>
 
@@ -115,6 +116,15 @@
               <p class="data-sheet-help">Enter one X/Y pair per row. Remove a row with its × button.</p>
             </div>
 
+            <div class="save-graph-controls">
+              <label for="save-dataset-name">Save this dataset</label>
+              <div class="save-graph-row">
+                <input type="text" id="save-dataset-name" maxlength="60" placeholder="Dataset name">
+                <button type="button" id="save-dataset-button">Save dataset</button>
+              </div>
+              <p class="save-graph-status" id="save-dataset-status" role="status" aria-live="polite"></p>
+            </div>
+
             <!-- Accessible validation feedback and controls for naming and saving a graph. -->
             <p class="graph-error" id="graph-error" role="alert"></p>
             <div class="save-graph-controls">
@@ -140,35 +150,144 @@
     <section class="content-section about-section" id="stats" aria-labelledby="stats-title">
       <div class="section-heading">
         <p class="eyebrow">Your data</p>
-        <h2 id="stats-title">Basic statistics</h2>
+        <h2 id="stats-title">Data analysis</h2>
       </div>
       <div class="about-copy">
         <p class="visit-message" id="visit-message" aria-live="polite">
           Generate a graph to see statistics for its X and Y values.
         </p>
-        <div class="statistics-table-wrap">
-          <table class="statistics-table">
-            <caption>
-              Statistics for the plotted data. Variance and standard deviation use sample formulas (N − 1); quartiles are medians of the lower and upper halves, excluding the overall median when the data count is odd. Sample spread is undefined for a single value.
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">Statistic</th>
-                <th scope="col">X values</th>
-                <th scope="col">Y values</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">Mean</th><td id="stat-mean-x">—</td><td id="stat-mean-y">—</td></tr>
-              <tr><th scope="row">Median</th><td id="stat-median-x">—</td><td id="stat-median-y">—</td></tr>
-              <tr><th scope="row">Variance</th><td id="stat-variance-x">—</td><td id="stat-variance-y">—</td></tr>
-              <tr><th scope="row">Standard deviation</th><td id="stat-standard-deviation-x">—</td><td id="stat-standard-deviation-y">—</td></tr>
-              <tr><th scope="row">Minimum</th><td id="stat-minimum-x">—</td><td id="stat-minimum-y">—</td></tr>
-              <tr><th scope="row">First quartile (Q1)</th><td id="stat-q1-x">—</td><td id="stat-q1-y">—</td></tr>
-              <tr><th scope="row">Third quartile (Q3)</th><td id="stat-q3-x">—</td><td id="stat-q3-y">—</td></tr>
-              <tr><th scope="row">Maximum</th><td id="stat-maximum-x">—</td><td id="stat-maximum-y">—</td></tr>
-            </tbody>
-          </table>
+        <div class="analysis-grid">
+          <section class="analysis-card" aria-labelledby="basic-statistics-title">
+            <h3 class="analysis-heading" id="basic-statistics-title">Basic statistics</h3>
+            <div class="statistics-table-wrap">
+              <table class="statistics-table">
+                <caption>
+                  Statistics for the plotted data. Variance and standard deviation use sample formulas (N − 1); quartiles are medians of the lower and upper halves, excluding the overall median when the data count is odd. Sample spread is undefined for a single value.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Statistic</th>
+                    <th scope="col">X values</th>
+                    <th scope="col">Y values</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Mean</th><td id="stat-mean-x">—</td><td id="stat-mean-y">—</td></tr>
+                  <tr><th scope="row">Median</th><td id="stat-median-x">—</td><td id="stat-median-y">—</td></tr>
+                  <tr><th scope="row">Variance</th><td id="stat-variance-x">—</td><td id="stat-variance-y">—</td></tr>
+                  <tr><th scope="row">Standard deviation</th><td id="stat-standard-deviation-x">—</td><td id="stat-standard-deviation-y">—</td></tr>
+                  <tr><th scope="row">Minimum</th><td id="stat-minimum-x">—</td><td id="stat-minimum-y">—</td></tr>
+                  <tr><th scope="row">First quartile (Q1)</th><td id="stat-q1-x">—</td><td id="stat-q1-y">—</td></tr>
+                  <tr><th scope="row">Third quartile (Q3)</th><td id="stat-q3-x">—</td><td id="stat-q3-y">—</td></tr>
+                  <tr><th scope="row">Maximum</th><td id="stat-maximum-x">—</td><td id="stat-maximum-y">—</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="analysis-card" aria-labelledby="regression-title">
+            <h3 class="analysis-heading" id="regression-title">Linear regression</h3>
+            <p id="regression-message" role="status" aria-live="polite">
+              Generate a graph to analyze the relationship between X and Y.
+            </p>
+            <p class="regression-equation" id="regression-equation" aria-live="polite">
+              Equation: —
+            </p>
+            <div class="statistics-table-wrap">
+              <table class="statistics-table regression-table">
+                <caption>Least-squares linear regression of Y on X. The fitted line is shown on scatterplots when it can be calculated.</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Measure</th>
+                    <th scope="col">Result</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Slope</th><td id="regression-slope">—</td></tr>
+                  <tr><th scope="row">Y-intercept</th><td id="regression-intercept">—</td></tr>
+                  <tr><th scope="row">Pearson correlation (r)</th><td id="regression-correlation">—</td></tr>
+                  <tr><th scope="row">Coefficient of determination (R²)</th><td id="regression-r-squared">—</td></tr>
+                  <tr><th scope="row">Observations</th><td id="regression-count">—</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="analysis-card hypothesis-card" aria-labelledby="hypothesis-title">
+            <h3 class="analysis-heading" id="hypothesis-title">Hypothesis tests</h3>
+            <p>Two-sided tests use the t distribution. Assume observations are independent and, for small samples, approximately normal. Results are evaluated at the selected significance level.</p>
+            <div class="hypothesis-controls">
+              <div>
+                <label for="test-significance">Significance level (α)</label>
+                <select id="test-significance">
+                  <option value="0.01">0.01</option>
+                  <option value="0.05" selected>0.05</option>
+                  <option value="0.10">0.10</option>
+                </select>
+              </div>
+              <div>
+                <label for="test-variable">One-sample test variable</label>
+                <select id="test-variable">
+                  <option value="y">Y</option>
+                  <option value="x">X</option>
+                </select>
+              </div>
+              <div>
+                <label for="test-null-mean">One-sample null mean (μ₀)</label>
+                <input id="test-null-mean" type="number" step="any" value="0">
+              </div>
+            </div>
+            <p id="hypothesis-test-message" role="status" aria-live="polite">
+              Generate a graph to test hypotheses about its X/Y data.
+            </p>
+            <div class="statistics-table-wrap">
+              <table class="statistics-table hypothesis-table">
+                <caption>H₀ is the null hypothesis; H₁ is the two-sided alternative. Reject H₀ when the p-value is less than α.</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Test</th>
+                    <th scope="col">Hypotheses</th>
+                    <th scope="col">t statistic</th>
+                    <th scope="col">df</th>
+                    <th scope="col">p-value</th>
+                    <th scope="col">Conclusion</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Pearson correlation</th>
+                    <td id="test-correlation-hypothesis">H₀: ρ = 0; H₁: ρ ≠ 0</td>
+                    <td id="test-correlation-statistic">—</td>
+                    <td id="test-correlation-df">—</td>
+                    <td id="test-correlation-p-value">—</td>
+                    <td id="test-correlation-conclusion">—</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Regression slope</th>
+                    <td>H₀: β₁ = 0; H₁: β₁ ≠ 0</td>
+                    <td id="test-slope-statistic">—</td>
+                    <td id="test-slope-df">—</td>
+                    <td id="test-slope-p-value">—</td>
+                    <td id="test-slope-conclusion">—</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Paired mean difference (Y − X)</th>
+                    <td>H₀: μ<sub>Y−X</sub> = 0; H₁: μ<sub>Y−X</sub> ≠ 0</td>
+                    <td id="test-paired-statistic">—</td>
+                    <td id="test-paired-df">—</td>
+                    <td id="test-paired-p-value">—</td>
+                    <td id="test-paired-conclusion">—</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">One-sample mean</th>
+                    <td id="test-one-sample-hypothesis">H₀: μY = 0; H₁: μY ≠ 0</td>
+                    <td id="test-one-sample-statistic">—</td>
+                    <td id="test-one-sample-df">—</td>
+                    <td id="test-one-sample-p-value">—</td>
+                    <td id="test-one-sample-conclusion">—</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
         <a class="text-link stats-back-to-top" href="#home">
           Back to top <span aria-hidden="true">↑</span>
@@ -182,20 +301,16 @@
     <p>May the whimsy be with you!</p>
   </footer>
 
-  <!-- Shared collapsible site navigation. -->
+  <!-- Sticky menu control and collapsible header navigation. -->
   <button id="menuButton" class="menu-button" type="button"
-    aria-label="Toggle navigation menu" aria-controls="sidebar" aria-expanded="false"
-    onclick="toggleNav()">
+    aria-label="Toggle navigation menu" aria-controls="site-navigation" aria-expanded="false">
     <span id="menuIcon">☰</span>
   </button>
 
-  <nav id="sidebar" class="sidebar" aria-label="Main navigation">
-
+  <nav id="site-navigation" class="site-navigation" aria-label="Main navigation">
     <a href="index.html">Home</a>
-    <a href="index.html#stats">Basic statistics</a>
-    <a href="saved-graphs.html">Saved graphs</a>
+    <a href="saved-graphs.html">Saved data</a>
     <a href="profile.html">Profile</a>
-
   </nav>
 
 </body>

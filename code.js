@@ -1,25 +1,17 @@
 let graph;
 let chartType = "line";
 let currentGraphData;
-const SAVED_GRAPHS_KEY = "data-unicorn-saved-graphs";
-const PENDING_GRAPH_KEY = "data-unicorn-pending-graph";
+let currentColumnLabels = { x: "X", y: "Y" };
 const CHART_TYPES = ["scatter", "line", "bar", "histogram"];
 
-// Keep the navigation button, sidebar, page content, and footer in sync.
-// The sidebar's CSS class controls its slide animation; aria-expanded exposes
-// the same open/closed state to assistive technology.
+// Toggle the collapsible header navigation and expose its state accessibly.
 function toggleNav() {
-  const sidebar = document.getElementById("sidebar");
+  const navigation = document.getElementById("site-navigation");
   const button = document.getElementById("menuButton");
   const icon = document.getElementById("menuIcon");
-  const main = document.getElementById("main");
-  const footer = document.querySelector(".site-footer");
-  const isOpen = sidebar.classList.toggle("is-open");
+  const isOpen = navigation.classList.toggle("is-open");
 
-  // Shift the page content so it sits beside the open sidebar.
   button.setAttribute("aria-expanded", String(isOpen));
-  main.style.marginLeft = isOpen ? "250px" : "0";
-  footer.style.marginLeft = isOpen ? "250px" : "0";
   icon.textContent = isOpen ? "×" : "☰";
 }
 
@@ -175,13 +167,14 @@ function generateGraph() {
   const chartBlue = styles.getPropertyValue("--accent-blue").trim();
   const chartPurple = styles.getPropertyValue("--accent").trim();
   const chartGold = styles.getPropertyValue("--accent-gold").trim();
+  const regression = calculateLinearRegression(points);
 
   const config = createChartConfig(points, chartType, {
     chartBlue,
     chartPurple,
     chartGold,
     histogramAxis: document.getElementById("histogram-axis").value
-  });
+  }, regression);
   graph = new Chart(document.getElementById("myChart"), config);
   currentGraphData = {
     points,
@@ -190,10 +183,12 @@ function generateGraph() {
   };
 
   updateStatistics(points.map(point => point.x), points.map(point => point.y));
+  updateRegressionAnalysis(points, regression);
+  updateHypothesisTests(points);
 }
 
 // Build the Chart.js data and axes for the selected graph view.
-function createChartConfig(points, type, colors) {
+function createChartConfig(points, type, colors, regression) {
   const pointStyle = {
     borderColor: colors.chartBlue,
     backgroundColor: colors.chartBlue,
@@ -208,19 +203,41 @@ function createChartConfig(points, type, colors) {
   };
 
   if (type === "scatter" || type === "line") {
+    const datasets = [];
+    if (type === "scatter" && regression) {
+      const minimumX = points.reduce((minimum, point) => Math.min(minimum, point.x), Infinity);
+      const maximumX = points.reduce((maximum, point) => Math.max(maximum, point.x), -Infinity);
+      const minimumY = regression.intercept + regression.slope * minimumX;
+      const maximumY = regression.intercept + regression.slope * maximumX;
+      if (Number.isFinite(minimumY) && Number.isFinite(maximumY)) {
+        datasets.push({
+          label: "Linear regression",
+          data: [
+            { x: minimumX, y: minimumY },
+            { x: maximumX, y: maximumY }
+          ],
+          borderColor: colors.chartPurple,
+          borderWidth: 2,
+          borderDash: [6, 4],
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          showLine: true,
+          fill: false
+        });
+      }
+    }
+    datasets.push({
+      label: "Data",
+      data: points,
+      ...pointStyle,
+      borderWidth: 3,
+      showLine: type === "line",
+      fill: false,
+      tension: 0.2
+    });
     return {
       type: type === "line" ? "line" : "scatter",
-      data: {
-        datasets: [{
-          label: "Data",
-          data: points,
-          ...pointStyle,
-          borderWidth: 3,
-          showLine: type === "line",
-          fill: false,
-          tension: 0.2
-        }]
-      },
+      data: { datasets },
       options: { responsive: true, maintainAspectRatio: false, scales: numericAxes }
     };
   }
@@ -272,6 +289,253 @@ function createChartConfig(points, type, colors) {
       }
     }
   };
+}
+
+// Calculate the least-squares line and correlation from paired observations.
+function calculateLinearRegression(points) {
+  if (points.length < 2) {
+    return null;
+  }
+
+  const count = points.length;
+  const xMean = points.reduce((sum, point) => sum + point.x / count, 0);
+  const yMean = points.reduce((sum, point) => sum + point.y / count, 0);
+  let xVariation = 0;
+  let yVariation = 0;
+  let covariance = 0;
+
+  points.forEach(point => {
+    const xDifference = point.x - xMean;
+    const yDifference = point.y - yMean;
+    xVariation += xDifference ** 2;
+    yVariation += yDifference ** 2;
+    covariance += xDifference * yDifference;
+  });
+
+  if (!(xVariation > 0) || !Number.isFinite(xVariation) ||
+      !Number.isFinite(yVariation) || !Number.isFinite(covariance)) {
+    return null;
+  }
+
+  const slope = covariance / xVariation;
+  const intercept = yMean - slope * xMean;
+  if (!Number.isFinite(slope) || !Number.isFinite(intercept)) {
+    return null;
+  }
+
+  const correlation = yVariation > 0
+    ? Math.max(-1, Math.min(1,
+      covariance / Math.sqrt(xVariation) / Math.sqrt(yVariation)))
+    : null;
+  return {
+    slope,
+    intercept,
+    correlation: Number.isFinite(correlation) ? correlation : null,
+    rSquared: Number.isFinite(correlation) ? correlation ** 2 : null
+  };
+}
+
+// Show regression coefficients and fit measures for the currently plotted pairs.
+function updateRegressionAnalysis(points, regression) {
+  const formatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 });
+  const values = {
+    slope: regression?.slope,
+    intercept: regression?.intercept,
+    correlation: regression?.correlation,
+    "r-squared": regression?.rSquared,
+    count: points.length
+  };
+
+  Object.entries(values).forEach(([name, value]) => {
+    document.getElementById(`regression-${name}`).textContent =
+      value == null ? "—" : formatter.format(value);
+  });
+
+  const equation = regression
+    ? `ŷ = ${formatter.format(regression.slope)}x ${regression.intercept < 0 ? "−" : "+"} ${formatter.format(Math.abs(regression.intercept))}`
+    : "—";
+  document.getElementById("regression-equation").textContent = `Equation: ${equation}`;
+
+  document.getElementById("regression-message").textContent = regression
+    ? "Least-squares regression of Y on X. Select Scatter to see the fitted line."
+    : "A regression line requires at least two observations and variation in X.";
+}
+
+// Lanczos approximation used to evaluate the Student t distribution.
+function logGamma(value) {
+  const coefficients = [
+    676.5203681218851, -1259.1392167224028, 771.3234287776531,
+    -176.6150291621406, 12.507343278686905, -0.13857109526572012,
+    9.984369578019572e-6, 1.5056327351493116e-7
+  ];
+  if (value < 0.5) {
+    return Math.log(Math.PI) - Math.log(Math.sin(Math.PI * value)) - logGamma(1 - value);
+  }
+
+  const shifted = value - 1;
+  let series = 0.9999999999998099;
+  coefficients.forEach((coefficient, index) => {
+    series += coefficient / (shifted + index + 1);
+  });
+  const base = shifted + coefficients.length - 0.5;
+  return 0.9189385332046727 + (shifted + 0.5) * Math.log(base) - base + Math.log(series);
+}
+
+// Evaluate the continued fraction used by the regularized incomplete beta function.
+function betaContinuedFraction(a, b, x) {
+  const maxIterations = 200;
+  const epsilon = 3e-14;
+  const minimum = 1e-300;
+  const sum = a + b;
+  const aPlusOne = a + 1;
+  const aMinusOne = a - 1;
+  let c = 1;
+  let d = 1 - sum * x / aPlusOne;
+  if (Math.abs(d) < minimum) d = minimum;
+  d = 1 / d;
+  let result = d;
+
+  for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
+    const even = 2 * iteration;
+    let coefficient = iteration * (b - iteration) * x /
+      ((aMinusOne + even) * (a + even));
+    d = 1 + coefficient * d;
+    if (Math.abs(d) < minimum) d = minimum;
+    c = 1 + coefficient / c;
+    if (Math.abs(c) < minimum) c = minimum;
+    d = 1 / d;
+    result *= d * c;
+
+    coefficient = -(a + iteration) * (sum + iteration) * x /
+      ((a + even) * (aPlusOne + even));
+    d = 1 + coefficient * d;
+    if (Math.abs(d) < minimum) d = minimum;
+    c = 1 + coefficient / c;
+    if (Math.abs(c) < minimum) c = minimum;
+    d = 1 / d;
+    const adjustment = d * c;
+    result *= adjustment;
+    if (Math.abs(adjustment - 1) < epsilon) {
+      return result;
+    }
+  }
+
+  throw new Error("Student t distribution calculation did not converge.");
+}
+
+// Calculate the regularized incomplete beta function for positive parameters.
+function regularizedIncompleteBeta(x, a, b) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const factor = Math.exp(
+    logGamma(a + b) - logGamma(a) - logGamma(b) +
+    a * Math.log(x) + b * Math.log1p(-x)
+  );
+  if (x < (a + 1) / (a + b + 2)) {
+    return factor * betaContinuedFraction(a, b, x) / a;
+  }
+  return 1 - factor * betaContinuedFraction(b, a, 1 - x) / b;
+}
+
+// Convert a t statistic to a two-sided p-value with the Student t distribution.
+function twoSidedTPValue(statistic, degreesOfFreedom) {
+  if (!Number.isFinite(degreesOfFreedom) || degreesOfFreedom <= 0 ||
+      Number.isNaN(statistic)) {
+    return null;
+  }
+  if (!Number.isFinite(statistic)) {
+    return 0;
+  }
+  const betaArgument = degreesOfFreedom /
+    (degreesOfFreedom + statistic ** 2);
+  const pValue = regularizedIncompleteBeta(
+    betaArgument, degreesOfFreedom / 2, 0.5
+  );
+  return Number.isFinite(pValue) ? Math.max(0, Math.min(1, pValue)) : null;
+}
+
+// Return the t statistic for a sample mean compared with its null mean.
+function calculateMeanTTest(values, nullMean) {
+  if (values.length < 2) {
+    return null;
+  }
+  const mean = values.reduce((sum, value) => sum + value / values.length, 0);
+  const squaredDeviations = values.reduce(
+    (sum, value) => sum + (value - mean) ** 2, 0
+  );
+  const sampleVariance = squaredDeviations / (values.length - 1);
+  if (!(sampleVariance > 0) || !Number.isFinite(sampleVariance)) {
+    return null;
+  }
+  const statistic = (mean - nullMean) / Math.sqrt(sampleVariance / values.length);
+  return {
+    statistic,
+    degreesOfFreedom: values.length - 1,
+    pValue: twoSidedTPValue(statistic, values.length - 1)
+  };
+}
+
+// Render the selected two-sided tests for the current paired data.
+function updateHypothesisTests(points) {
+  const alpha = Number(document.getElementById("test-significance").value);
+  const formatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 });
+  const variable = document.getElementById("test-variable").value;
+  const nullMeanInput = document.getElementById("test-null-mean");
+  const nullMean = Number(nullMeanInput.value);
+  const hasValidNullMean = nullMeanInput.value.trim() !== "" && Number.isFinite(nullMean);
+  const correlation = calculateLinearRegression(points)?.correlation;
+  const correlationDegreesOfFreedom = points.length - 2;
+  const correlationStatistic = correlationDegreesOfFreedom > 0 &&
+    correlation !== null && correlation !== undefined
+    ? correlation === 1 || correlation === -1
+      ? Math.sign(correlation) * Infinity
+      : correlation * Math.sqrt(
+        correlationDegreesOfFreedom / (1 - correlation ** 2)
+      )
+    : null;
+  const correlationTest = correlationStatistic === null
+    ? null
+    : {
+      statistic: correlationStatistic,
+      degreesOfFreedom: correlationDegreesOfFreedom,
+      pValue: twoSidedTPValue(correlationStatistic, correlationDegreesOfFreedom)
+    };
+  const differences = points.map(point => point.y - point.x);
+  const pairedTest = calculateMeanTTest(differences, 0);
+  const selectedValues = points.map(point => point[variable]);
+  const oneSampleTest = hasValidNullMean
+    ? calculateMeanTTest(selectedValues, nullMean)
+    : null;
+
+  document.getElementById("test-one-sample-hypothesis").textContent =
+    `H₀: μ${variable.toUpperCase()} = ${hasValidNullMean ? formatter.format(nullMean) : "?"}; ` +
+    `H₁: μ${variable.toUpperCase()} ≠ ${hasValidNullMean ? formatter.format(nullMean) : "?"}`;
+  nullMeanInput.setAttribute("aria-invalid", String(!hasValidNullMean));
+
+  const results = [
+    { id: "correlation", test: correlationTest },
+    { id: "slope", test: correlationTest },
+    { id: "paired", test: pairedTest },
+    { id: "one-sample", test: oneSampleTest }
+  ];
+
+  results.forEach(({ id, test }) => {
+    document.getElementById(`test-${id}-statistic`).textContent =
+      test ? formatter.format(test.statistic) : "—";
+    document.getElementById(`test-${id}-df`).textContent =
+      test ? formatter.format(test.degreesOfFreedom) : "—";
+    document.getElementById(`test-${id}-p-value`).textContent =
+      test?.pValue == null ? "—" : test.pValue < 0.0001 ? "<0.0001" : formatter.format(test.pValue);
+    document.getElementById(`test-${id}-conclusion`).textContent =
+      test?.pValue == null
+        ? "Insufficient data or variation"
+        : test.pValue < alpha ? "Reject H₀" : "Fail to reject H₀";
+  });
+
+  document.getElementById("hypothesis-test-message").textContent =
+    !hasValidNullMean
+      ? "Enter a valid null mean to calculate the one-sample test."
+      : `Two-sided tests use α = ${formatter.format(alpha)}. The slope and correlation tests are equivalent for simple linear regression.`;
 }
 
 // Group a numeric variable into Sturges-rule bins for a frequency histogram.
@@ -444,6 +708,7 @@ async function loadDataFile(file) {
       defval: "",
       blankrows: false
     }).filter(row => row.some(value => String(value).trim() !== ""));
+      fileInput.dataset.headers = JSON.stringify(rows[0] || []);
 
     // Expect a header row with at least two columns so X and Y can be selected.
     if (!rows.length || rows[0].length < 2) {
@@ -487,11 +752,16 @@ function graphSelectedColumns() {
   }
 
   const rows = JSON.parse(fileInput.dataset.rows || "[]");
+  const headers = JSON.parse(fileInput.dataset.headers || "[]");
   // Read each selected cell across all data rows. Preserve blank cells as empty
   // strings so generateGraph flags incomplete spreadsheet rows instead of
   // silently skipping them and shifting X/Y pairs out of alignment.
   const xValues = rows.map(row => row[xColumn] ?? "");
   const yValues = rows.map(row => row[yColumn] ?? "");
+  currentColumnLabels = {
+    x: String(headers[xColumn] ?? "").trim() || "X",
+    y: String(headers[yColumn] ?? "").trim() || "Y"
+  };
 
   setDataSheetValues(xValues, yValues);
   generateGraph();
@@ -501,14 +771,8 @@ function graphSelectedColumns() {
   }
 }
 
-// Parse the browser's saved-graph list; callers handle malformed or unavailable storage.
-function readSavedGraphs() {
-  const saved = localStorage.getItem(SAVED_GRAPHS_KEY);
-  return saved ? JSON.parse(saved) : [];
-}
-
-// Save the current source coordinates and display settings as a named local graph.
-function saveCurrentGraph() {
+// Persist the current graph to the signed-in user's account.
+async function saveCurrentGraph() {
   const status = document.getElementById("save-graph-status");
   const nameInput = document.getElementById("save-graph-name");
 
@@ -525,76 +789,132 @@ function saveCurrentGraph() {
   }
 
   try {
-    const savedGraphs = readSavedGraphs();
-    savedGraphs.unshift({
-      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    await DataUnicornApi.post("/api/graphs", {
       name,
       xValues: currentGraphData.points.map(point => point.x),
       yValues: currentGraphData.points.map(point => point.y),
       chartType: currentGraphData.type,
-      histogramAxis: currentGraphData.histogramAxis,
-      savedAt: new Date().toISOString()
+      histogramAxis: currentGraphData.histogramAxis
     });
-    localStorage.setItem(SAVED_GRAPHS_KEY, JSON.stringify(savedGraphs));
-    status.textContent = `"${name}" saved in this browser.`;
+    status.textContent = `"${name}" saved to your account.`;
     nameInput.value = "";
   } catch (error) {
-    console.error("Unable to save graph in browser storage.", error);
-    status.textContent = "Could not save the graph. Browser storage may be unavailable or full.";
+    console.error("Unable to save graph to the server.", error);
+    status.textContent = error.message;
   }
 }
 
-// Restore a graph handed off by the Saved Graphs page, then consume the handoff record.
-function loadPendingGraph() {
+// Persist the current paired data separately so it can be reused as a dataset.
+async function saveCurrentDataset() {
+  const status = document.getElementById("save-dataset-status");
+  const nameInput = document.getElementById("save-dataset-name");
+
+  if (!currentGraphData) {
+    status.textContent = "Enter valid X/Y values before saving a dataset.";
+    return;
+  }
+  const name = nameInput.value.trim();
+  if (!name) {
+    status.textContent = "Enter a name for this dataset.";
+    nameInput.focus();
+    return;
+  }
+
   try {
-    const pendingGraph = localStorage.getItem(PENDING_GRAPH_KEY);
-    if (!pendingGraph) {
-      return false;
-    }
+    await DataUnicornApi.post("/api/datasets", {
+      name,
+      xLabel: currentColumnLabels.x,
+      yLabel: currentColumnLabels.y,
+      xValues: currentGraphData.points.map(point => point.x),
+      yValues: currentGraphData.points.map(point => point.y)
+    });
+    status.textContent = `"${name}" saved to your account.`;
+    nameInput.value = "";
+  } catch (error) {
+    console.error("Unable to save dataset to the server.", error);
+    status.textContent = error.message;
+  }
+}
 
-    const { xValues, yValues, chartType: savedChartType, histogramAxis } = JSON.parse(pendingGraph);
+// Load a saved graph or dataset by ID without storing account data in the browser.
+async function loadRequestedData() {
+  const parameters = new URLSearchParams(window.location.search);
+  const graphId = parameters.get("graph");
+  const datasetId = parameters.get("dataset");
+  if (!graphId && !datasetId) {
+    return false;
+  }
+  if (graphId && datasetId) {
+    document.getElementById("graph-error").textContent =
+      "Open one saved graph or dataset at a time.";
+    return false;
+  }
+
+  try {
+    const record = graphId
+      ? (await DataUnicornApi.get(`/api/graphs/${encodeURIComponent(graphId)}`)).graph
+      : (await DataUnicornApi.get(`/api/datasets/${encodeURIComponent(datasetId)}`)).dataset;
+    const { xValues, yValues } = record;
     if (!Array.isArray(xValues) || !Array.isArray(yValues) ||
-        xValues.length !== yValues.length ||
+        xValues.length !== yValues.length || !xValues.length ||
         !xValues.every(Number.isFinite) || !yValues.every(Number.isFinite)) {
-      throw new TypeError("Saved graph contains invalid coordinates.");
+      throw new TypeError("Saved data contains invalid coordinates.");
     }
 
-    chartType = CHART_TYPES.includes(savedChartType) ? savedChartType : "line";
-    localStorage.removeItem(PENDING_GRAPH_KEY);
-    document.getElementById("xData").value = xValues.join(",");
-    document.getElementById("yData").value = yValues.join(",");
-    if (histogramAxis === "x" || histogramAxis === "y") {
-      document.getElementById("histogram-axis").value = histogramAxis;
+    if (graphId) {
+      chartType = CHART_TYPES.includes(record.chartType) ? record.chartType : "line";
+      if (record.histogramAxis === "x" || record.histogramAxis === "y") {
+        document.getElementById("histogram-axis").value = record.histogramAxis;
+      }
+    } else {
+      currentColumnLabels = {
+        x: record.xLabel || "X",
+        y: record.yLabel || "Y"
+      };
     }
     setDataSheetValues(xValues, yValues);
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.hash}`);
     return true;
   } catch (error) {
-    console.error("Unable to load graph data from browser storage.", error);
-    document.getElementById("graph-error").textContent =
-      "Could not load the saved graph. Its browser data may be unavailable or invalid.";
+    console.error("Unable to load saved data from the server.", error);
+    document.getElementById("graph-error").textContent = error.message;
     return false;
   }
 }
 
 // Wire graph-page controls and restore initial data; navigation is shared across pages.
+document.getElementById("menuButton")?.addEventListener("click", toggleNav);
 const dataFileInput = document.getElementById("data-file");
 if (dataFileInput) {
   dataFileInput.addEventListener("change", event => loadDataFile(event.target.files[0]));
   document.getElementById("graph-file-button").addEventListener("click", graphSelectedColumns);
   document.getElementById("save-graph-button").addEventListener("click", saveCurrentGraph);
+  document.getElementById("save-dataset-button").addEventListener("click", saveCurrentDataset);
   document.getElementById("add-data-row").addEventListener("click", () => addDataSheetRow());
   document.querySelectorAll("[data-chart-type]").forEach(button => {
     button.addEventListener("click", () => selectChartType(button.dataset.chartType));
   });
   document.getElementById("histogram-axis").addEventListener("change", generateGraph);
-
-  loadPendingGraph();
-  initializeDataSheet();
-  document.querySelectorAll("[data-chart-type]").forEach(button => {
-    const isSelected = button.dataset.chartType === chartType;
-    button.classList.toggle("is-selected", isSelected);
-    button.setAttribute("aria-pressed", String(isSelected));
+  ["test-significance", "test-variable"].forEach(id => {
+    document.getElementById(id).addEventListener("change", () => {
+      if (currentGraphData) updateHypothesisTests(currentGraphData.points);
+    });
   });
-  document.getElementById("histogram-axis-control").hidden = chartType !== "histogram";
-  generateGraph();
+  document.getElementById("test-null-mean").addEventListener("input", () => {
+    if (currentGraphData) updateHypothesisTests(currentGraphData.points);
+  });
+
+  initializeDataSheet();
+  loadRequestedData().then(loaded => {
+    document.querySelectorAll("[data-chart-type]").forEach(button => {
+      const isSelected = button.dataset.chartType === chartType;
+      button.classList.toggle("is-selected", isSelected);
+      button.setAttribute("aria-pressed", String(isSelected));
+    });
+    document.getElementById("histogram-axis-control").hidden = chartType !== "histogram";
+    if (loaded || (!new URLSearchParams(window.location.search).has("graph") &&
+        !new URLSearchParams(window.location.search).has("dataset"))) {
+      generateGraph();
+    }
+  });
 }

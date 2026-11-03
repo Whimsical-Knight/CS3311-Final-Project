@@ -1,55 +1,110 @@
-const PROFILE_NAME_KEY = "data-unicorn-profile-name";
-const PROFILE_GRAPHS_KEY = "data-unicorn-saved-graphs";
-
-const profileForm = document.getElementById("profile-form");
-const displayNameInput = document.getElementById("display-name");
+const accountForm = document.getElementById("account-form");
 const profileStatus = document.getElementById("profile-status");
+const registrationFields = document.getElementById("registration-fields");
+const accountFormTitle = document.getElementById("account-form-title");
+const accountSubmit = document.getElementById("account-submit");
+const accountPanel = document.getElementById("account-panel");
+let accountMode = "register";
 
-// Restore the display name and show the number of graphs saved in this browser.
-function loadProfile() {
+function selectAccountMode(mode) {
+  accountMode = mode;
+  const isRegistration = mode === "register";
+  registrationFields.hidden = !isRegistration;
+  document.getElementById("display-name").required = isRegistration;
+  document.getElementById("account-password").autocomplete =
+    isRegistration ? "new-password" : "current-password";
+  accountFormTitle.textContent = isRegistration ? "Create your account" : "Log in";
+  accountSubmit.textContent = isRegistration ? "Create account" : "Log in";
+  document.getElementById("register-mode").setAttribute("aria-pressed", String(isRegistration));
+  document.getElementById("login-mode").setAttribute("aria-pressed", String(!isRegistration));
+  document.getElementById("register-mode").classList.toggle("is-selected", isRegistration);
+  document.getElementById("login-mode").classList.toggle("is-selected", !isRegistration);
+  profileStatus.textContent = "";
+}
+
+function displayAccount(user) {
+  accountForm.hidden = Boolean(user);
+  document.querySelector(".auth-mode-buttons").hidden = Boolean(user);
+  accountPanel.hidden = !user;
+  if (!user) {
+    document.getElementById("saved-graph-count").textContent = "—";
+    document.getElementById("saved-dataset-count").textContent = "—";
+    return;
+  }
+  document.getElementById("account-display-name").textContent = user.display_name;
+  document.getElementById("account-email-display").textContent = user.email;
+  document.getElementById("account-display-name-edit").value = user.display_name;
+  document.getElementById("saved-graph-count").textContent = user.graph_count;
+  document.getElementById("saved-dataset-count").textContent = user.dataset_count;
+}
+
+async function loadProfile() {
   try {
-    displayNameInput.value = localStorage.getItem(PROFILE_NAME_KEY) || "";
-    const savedGraphs = JSON.parse(localStorage.getItem(PROFILE_GRAPHS_KEY) || "[]");
-    if (!Array.isArray(savedGraphs)) {
-      throw new TypeError("Saved graph storage must contain a list.");
+    const { user } = await DataUnicornApi.get("/api/auth/me");
+    displayAccount(user);
+    if (!user) {
+      profileStatus.textContent = "Create an account or log in to save data across devices.";
     }
-    document.getElementById("saved-graph-count").textContent = savedGraphs.length;
   } catch (error) {
-    console.error("Unable to read profile data from browser storage.", error);
-    profileStatus.textContent = "Could not load profile data. Browser storage may be unavailable or invalid.";
+    console.error("Unable to load account details.", error);
+    profileStatus.textContent = error.message;
   }
 }
 
-// Save the trimmed name, or remove it when the form is submitted empty.
-profileForm.addEventListener("submit", event => {
+accountForm.addEventListener("submit", async event => {
   event.preventDefault();
-  const displayName = displayNameInput.value.trim();
+  accountSubmit.disabled = true;
+  profileStatus.textContent = accountMode === "register" ? "Creating account…" : "Logging in…";
+
+  const body = {
+    email: document.getElementById("account-email").value,
+    password: document.getElementById("account-password").value
+  };
+  if (accountMode === "register") {
+    body.displayName = document.getElementById("display-name").value;
+  }
 
   try {
-    if (displayName) {
-      localStorage.setItem(PROFILE_NAME_KEY, displayName);
-      profileStatus.textContent = "Your display name was saved in this browser.";
-    } else {
-      localStorage.removeItem(PROFILE_NAME_KEY);
-      profileStatus.textContent = "Your display name was cleared.";
-    }
+    const { user } = await DataUnicornApi.post(`/api/auth/${accountMode}`, body);
+    DataUnicornApi.invalidateCsrfToken();
+    displayAccount(user);
+    profileStatus.textContent = accountMode === "register"
+      ? "Your account was created and you are now logged in."
+      : "You are now logged in.";
   } catch (error) {
-    console.error("Unable to save profile data in browser storage.", error);
-    profileStatus.textContent = "Could not save your profile. Browser storage may be unavailable.";
+    console.error("Account request failed.", error);
+    profileStatus.textContent = error.message;
+  } finally {
+    accountSubmit.disabled = false;
   }
 });
 
-// Clear both the visible field and the locally stored profile name.
-document.getElementById("clear-profile").addEventListener("click", () => {
-  displayNameInput.value = "";
+document.getElementById("register-mode")
+  .addEventListener("click", () => selectAccountMode("register"));
+document.getElementById("login-mode")
+  .addEventListener("click", () => selectAccountMode("login"));
+document.getElementById("display-name-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const displayName = document.getElementById("account-display-name-edit").value.trim();
   try {
-    localStorage.removeItem(PROFILE_NAME_KEY);
-    profileStatus.textContent = "Your display name was cleared.";
+    const { user } = await DataUnicornApi.post("/api/auth/profile", { displayName });
+    displayAccount(user);
+    profileStatus.textContent = "Your display name was updated.";
   } catch (error) {
-    console.error("Unable to clear profile data from browser storage.", error);
-    profileStatus.textContent = "Could not clear your profile. Browser storage may be unavailable.";
+    console.error("Unable to update account profile.", error);
+    profileStatus.textContent = error.message;
+  }
+});
+document.getElementById("logout-button").addEventListener("click", async () => {
+  try {
+    await DataUnicornApi.post("/api/auth/logout", {});
+    DataUnicornApi.invalidateCsrfToken();
+    displayAccount(null);
+    profileStatus.textContent = "You are logged out.";
+  } catch (error) {
+    console.error("Unable to log out.", error);
+    profileStatus.textContent = error.message;
   }
 });
 
-// Populate the profile page when its script loads.
 loadProfile();

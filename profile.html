@@ -4,11 +4,12 @@
   <!-- Page metadata and shared scripts/styles used on every app page. -->
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Manage your local Data Unicorn profile.">
+  <meta name="description" content="Manage your Data Unicorn account and saved data.">
   <title>Profile | Data Unicorn</title>
   <link rel="icon" type="image/png" href="image/favicon.png">
   <link rel="stylesheet" href="style.css">
   <script src="code.js" defer></script>
+  <script src="api.js" defer></script>
   <script src="profile.js" defer></script>
 </head>
 <body>
@@ -26,30 +27,59 @@
       <p>Make this data workspace feel like yours.</p>
     </section>
 
-    <!-- Local display-name form, saved-graph summary, and browser-storage notice. -->
-    <section class="page-content" aria-label="Profile settings">
+    <!-- Account sign-in/registration and server-backed saved-data summary. -->
+    <section class="page-content" aria-label="Account settings">
       <div class="page-card">
-        <h2>Your local profile</h2>
-        <p>Choose a display name for this browser. No account or personal information is required.</p>
-        <form id="profile-form" class="profile-form">
-          <label for="display-name">Display name</label>
-          <input id="display-name" name="displayName" type="text" maxlength="40"
-            autocomplete="nickname" placeholder="Data explorer">
+        <h2 id="account-form-title">Create your account</h2>
+        <p>Sign in from any device to access your saved graphs and datasets.</p>
+        <div class="auth-mode-buttons" role="group" aria-label="Account action">
+          <button class="chart-type-button is-selected" id="register-mode" type="button"
+            aria-pressed="true">Create account</button>
+          <button class="chart-type-button" id="login-mode" type="button"
+            aria-pressed="false">Log in</button>
+        </div>
+        <form id="account-form" class="profile-form">
+          <div id="registration-fields">
+            <label for="display-name">Display name</label>
+            <input id="display-name" name="displayName" type="text" maxlength="40"
+              autocomplete="nickname" placeholder="Data explorer" required>
+          </div>
+          <label for="account-email">Email</label>
+          <input id="account-email" name="email" type="email" maxlength="254"
+            autocomplete="username" required>
+          <label for="account-password">Password</label>
+          <input id="account-password" name="password" type="password" minlength="12"
+            autocomplete="new-password" required>
           <div class="page-actions">
-            <button class="primary-button" type="submit">Save profile</button>
-            <button class="secondary-button" id="clear-profile" type="button">Clear name</button>
+            <button class="primary-button" id="account-submit" type="submit">Create account</button>
           </div>
         </form>
+        <div id="account-panel" hidden>
+          <p>Signed in as <strong id="account-display-name"></strong>
+            (<span id="account-email-display"></span>).</p>
+          <form id="display-name-form" class="profile-form">
+            <label for="account-display-name-edit">Display name</label>
+            <input id="account-display-name-edit" name="displayName" type="text"
+              maxlength="40" autocomplete="nickname" required>
+            <div class="page-actions">
+              <button class="primary-button" type="submit">Update profile</button>
+            </div>
+          </form>
+          <div class="page-actions">
+            <button class="secondary-button" id="logout-button" type="button">Log out</button>
+          </div>
+        </div>
         <p class="page-status" id="profile-status" role="status" aria-live="polite"></p>
       </div>
 
       <div class="page-card profile-summary">
         <h2>Your workspace</h2>
-        <p><strong id="saved-graph-count">—</strong> saved graphs in this browser</p>
-        <a class="page-link" href="saved-graphs.html">View saved graphs <span aria-hidden="true">→</span></a>
+        <p><strong id="saved-graph-count">—</strong> saved graphs</p>
+        <p><strong id="saved-dataset-count">—</strong> saved datasets</p>
+        <a class="page-link" href="saved-graphs.html">View saved graphs and datasets <span aria-hidden="true">→</span></a>
       </div>
 
-      <p class="storage-note">Your profile name and saved graphs are stored only in this browser. They are not uploaded to a server.</p>
+      <p class="storage-note">Account and saved data are stored on the Data Unicorn server. Use a unique password for this account.</p>
       <a class="text-link page-back-link" href="index.html">Back to graphing <span aria-hidden="true">→</span></a>
     </section>
   </main>
@@ -58,14 +88,12 @@
   <footer class="site-footer"><p>May the whimsy be with you!</p></footer>
 
   <button id="menuButton" class="menu-button" type="button"
-    aria-label="Toggle navigation menu" aria-controls="sidebar" aria-expanded="false"
-    onclick="toggleNav()">
+    aria-label="Toggle navigation menu" aria-controls="site-navigation" aria-expanded="false">
     <span id="menuIcon">☰</span>
   </button>
-  <nav id="sidebar" class="sidebar" aria-label="Main navigation">
+  <nav id="site-navigation" class="site-navigation" aria-label="Main navigation">
     <a href="index.html">Home</a>
-    <a href="index.html#stats">Basic statistics</a>
-    <a href="saved-graphs.html">Saved graphs</a>
+    <a href="saved-graphs.html">Saved data</a>
     <a href="profile.html" aria-current="page">Profile</a>
   </nav>
 </body>
