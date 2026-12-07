@@ -12,6 +12,7 @@ function selectAccountMode(mode) {
   registrationFields.hidden = !isRegistration;
   document.getElementById("remember-me-control").hidden = isRegistration;
   document.getElementById("reset-password-link").hidden = isRegistration;
+  document.getElementById("email-verification-link").hidden = isRegistration;
   document.getElementById("display-name").required = isRegistration;
   document.getElementById("account-password").autocomplete =
     isRegistration ? "new-password" : "current-password";
@@ -33,16 +34,20 @@ function displayAccount(user) {
     isLoggedIn || accountMode !== "login";
   document.getElementById("reset-password-link").hidden =
     isLoggedIn || accountMode !== "login";
+  document.getElementById("email-verification-link").hidden =
+    isLoggedIn || accountMode !== "login";
   if (!user) {
     document.getElementById("saved-graph-count").textContent = "—";
     document.getElementById("saved-dataset-count").textContent = "—";
     document.getElementById("account-created-at").textContent = "";
+    document.getElementById("email-verification-notice").hidden = true;
     return;
   }
   document.getElementById("account-display-name").textContent = user.display_name;
   document.getElementById("account-email-display").textContent = user.email;
   document.getElementById("account-created-at").textContent =
     new Date(user.created_at).toLocaleDateString();
+  document.getElementById("email-verification-notice").hidden = user.email_verified;
   document.getElementById("account-display-name-edit").value = user.display_name;
   document.getElementById("saved-graph-count").textContent = user.graph_count;
   document.getElementById("saved-dataset-count").textContent = user.dataset_count;
@@ -77,12 +82,17 @@ accountForm.addEventListener("submit", async event => {
   }
 
   try {
-    const { user } = await DataUnicornApi.post(`/api/auth/${accountMode}`, body);
+    const result = await DataUnicornApi.post(`/api/auth/${accountMode}`, body);
     DataUnicornApi.invalidateCsrfToken();
-    displayAccount(user);
-    profileStatus.textContent = accountMode === "register"
-      ? "Your account was created and you are now logged in."
-      : "You are now logged in.";
+    if (accountMode === "register") {
+      displayAccount(null);
+      selectAccountMode("login");
+      document.getElementById("account-password").value = "";
+      profileStatus.textContent = result.message;
+    } else {
+      displayAccount(result.user);
+      profileStatus.textContent = "You are now logged in.";
+    }
   } catch (error) {
     console.error("Account request failed.", error);
     profileStatus.textContent = error.message;

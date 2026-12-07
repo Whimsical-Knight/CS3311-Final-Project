@@ -21,6 +21,7 @@ const LOGIN_ATTEMPT_WINDOW_MINUTES = 10;
 const LOGIN_LOCKOUT_MINUTES = 10;
 const MAX_LOGIN_ATTEMPTS = 5;
 const RESET_TOKEN_LIFETIME_MINUTES = 30;
+const VERIFICATION_TOKEN_LIFETIME_HOURS = 24;
 const MAX_OBSERVATIONS = 10000;
 const ROOT = __dirname;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -306,19 +307,63 @@ function createMailTransport() {
   });
 }
 
-function resetPageUrl(token) {
+function authActionUrl(page, token) {
   let baseUrl;
   try {
-    baseUrl = new URL(process.env.APP_BASE_URL || "http://localhost:3000");
+    const configuredBaseUrl = process.env.APP_BASE_URL ||
+      (process.env.NODE_ENV === "production" ? "" : "http://localhost:3000");
+    baseUrl = new URL(configuredBaseUrl);
   } catch {
-    throw new HttpError(503, "The password reset link is not configured. Contact the administrator.");
+    throw new HttpError(503, "The account email link is not configured. Contact the administrator.");
   }
   if (!["http:", "https:"].includes(baseUrl.protocol) ||
-      baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash ||
+      baseUrl.username || baseUrl.password || baseUrl.pathname !== "/" ||
+      baseUrl.search || baseUrl.hash ||
       (process.env.NODE_ENV === "production" && baseUrl.protocol !== "https:")) {
-    throw new HttpError(503, "The password reset link is not configured securely. Contact the administrator.");
+    throw new HttpError(503, "The account email link is not configured securely. Contact the administrator.");
   }
-  return new URL(`/reset-password.html?token=${encodeURIComponent(token)}`, baseUrl).toString();
+  return new URL(`/${page}?token=${encodeURIComponent(token)}`, baseUrl).toString();
+}
+
+function validateProductionEmailConfig() {
+  if (process.env.NODE_ENV !== "production") {
+    return;
+  }
+  if (!process.env.APP_BASE_URL) {
+    throw new Error("APP_BASE_URL must be an HTTPS URL in production.");
+  }
+  authActionUrl("verify-email.html", "configuration-check");
+  createMailTransport();
+}
+
+async function issueVerificationEmail(userId, email, mailer = createMailTransport()) {
+  await pool.query("DELETE FROM email_verification_tokens WHERE expires_at <= NOW()");
+  await pool.query("DELETE FROM email_verification_tokens WHERE user_id = $1", [userId]);
+  const token = crypto.randomBytes(32).toString("hex");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const expiresAt = new Date(Date.now() + VERIFICATION_TOKEN_LIFETIME_HOURS * 60 * 60 * 1000);
+  await pool.query(
+    "INSERT INTO email_verification_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+    [userId, tokenHash, expiresAt]
+  );
+  const verificationUrl = authActionUrl("verify-email.html", token);
+  try {
+    await mailer.sendMail({
+      from: process.env.SMTP_FROM,
+      to: email,
+      subject: "Verify your Data Unicorn email address",
+      text: `Confirm your email address using this one-time link. It expires in ${VERIFICATION_TOKEN_LIFETIME_HOURS} hours:\n\n${verificationUrl}\n\nIf you did not create this account, you can ignore this message.`,
+      html: `<p>Confirm your email address using this one-time link. It expires in ${VERIFICATION_TOKEN_LIFETIME_HOURS} hours:</p><p><a href="${verificationUrl}">Verify your email address</a></p><p>If you did not create this account, you can ignore this message.</p>`
+    });
+  } catch (error) {
+    console.error("Email verification delivery failed.", error);
+    try {
+      await pool.query("DELETE FROM email_verification_tokens WHERE token_hash = $1", [tokenHash]);
+    } catch (cleanupError) {
+      console.error("Unable to remove the undelivered email verification token.", cleanupError);
+    }
+    throw new HttpError(503, "Could not send a verification email right now. Please try again later.");
+  }
 }
 
 async function revokeUserSessions(client, userId, exceptSessionId) {
@@ -335,11 +380,13 @@ async function revokeUserSessions(client, userId, exceptSessionId) {
   }
 }
 
+validateProductionEmailConfig();
+
 app.use(restoreRememberedSession);
 
 function sendAccount(req, res) {
   return pool.query(
-    `SELECT id, email, display_name, created_at,
+    `SELECT id, email, display_name, email_verified, email_verified_at, created_at,
       (SELECT COUNT(*)::int FROM saved_graphs WHERE user_id = users.id) AS graph_count,
       (SELECT COUNT(*)::int FROM datasets WHERE user_id = users.id) AS dataset_count
      FROM users WHERE id = $1`,
@@ -375,14 +422,18 @@ app.get("/api/auth/me", (req, res, next) => {
 app.post("/api/auth/register", authRateLimit, requireCsrf, async (req, res, next) => {
   try {
     const { email, password, displayName } = validateCredentials(req.body, true);
+    const mailer = createMailTransport();
+    authActionUrl("verify-email.html", "configuration-check");
     const passwordHash = await bcrypt.hash(password, 12);
     const userId = crypto.randomUUID();
     await pool.query(
       "INSERT INTO users (id, email, display_name, password_hash) VALUES ($1, $2, $3, $4)",
       [userId, email, displayName, passwordHash]
     );
-    await regenerateSession(req, userId);
-    return sendAccount(req, res);
+    await issueVerificationEmail(userId, email, mailer);
+    return res.status(201).json({
+      message: "Your account was created. Verify your email before signing in."
+    });
   } catch (error) {
     if (error.code === "23505") {
       return res.status(409).json({ error: "An account with that email already exists." });
@@ -391,15 +442,87 @@ app.post("/api/auth/register", authRateLimit, requireCsrf, async (req, res, next
   }
 });
 
+app.post("/api/auth/email-verification/request", authRateLimit, requireCsrf, async (req, res, next) => {
+  try {
+    requireObject(req.body);
+    const email = validateEmail(req.body.email);
+    const mailer = createMailTransport();
+    authActionUrl("verify-email.html", "configuration-check");
+    const result = await pool.query(
+      "SELECT id, email_verified FROM users WHERE email = $1",
+      [email]
+    );
+    if (result.rowCount && !result.rows[0].email_verified) {
+      await issueVerificationEmail(result.rows[0].id, email, mailer);
+    }
+    return res.json({
+      message: "If the address belongs to an unverified account, a verification link has been sent."
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post("/api/auth/email-verification/confirm", authRateLimit, requireCsrf, async (req, res, next) => {
+  let client;
+  let transactionActive = false;
+  try {
+    requireObject(req.body);
+    const token = req.body.token;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/i.test(token)) {
+      throw new HttpError(400, "This verification link is invalid or has expired. Request a new one.");
+    }
+    client = await pool.connect();
+    await client.query("BEGIN");
+    transactionActive = true;
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const result = await client.query(
+      `SELECT user_id FROM email_verification_tokens
+       WHERE token_hash = $1 AND expires_at > NOW() FOR UPDATE`,
+      [tokenHash]
+    );
+    if (!result.rowCount) {
+      await client.query("ROLLBACK");
+      transactionActive = false;
+      throw new HttpError(400, "This verification link is invalid or has expired. Request a new one.");
+    }
+    const userId = result.rows[0].user_id;
+    await client.query(
+      "UPDATE users SET email_verified = TRUE, email_verified_at = NOW() WHERE id = $1",
+      [userId]
+    );
+    await client.query("DELETE FROM email_verification_tokens WHERE user_id = $1", [userId]);
+    await client.query("COMMIT");
+    transactionActive = false;
+    return res.json({ message: "Email verified. You can now sign in." });
+  } catch (error) {
+    if (transactionActive && client) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Email verification transaction rollback failed.", rollbackError);
+      }
+    }
+    return next(error);
+  } finally {
+    client?.release();
+  }
+});
+
 app.post("/api/auth/login", authRateLimit, requireCsrf, async (req, res, next) => {
   try {
     const { email, password } = validateCredentials(req.body, false);
     const result = await pool.query(
-      `SELECT id, password_hash, locked_until
+      `SELECT id, password_hash, locked_until, email_verified
        FROM users WHERE email = $1`,
       [email]
     );
     const user = result.rows[0];
+    if (user && !user.email_verified) {
+      return res.status(403).json({
+        error: "Verify your email address before signing in. You can request another verification link."
+      });
+    }
     if (user?.locked_until && new Date(user.locked_until) > new Date()) {
       return res.status(429).json({
         error: `Too many failed sign-in attempts. Try again in ${LOGIN_LOCKOUT_MINUTES} minutes.`
@@ -467,9 +590,12 @@ app.post("/api/auth/password-reset/request", authRateLimit, requireCsrf, async (
     requireObject(req.body);
     const email = validateEmail(req.body.email);
     const mailer = createMailTransport();
-    resetPageUrl("token");
+    authActionUrl("reset-password.html", "configuration-check");
     await pool.query("DELETE FROM password_reset_tokens WHERE expires_at <= NOW()");
-    const result = await pool.query("SELECT id FROM users WHERE email = $1", [email]);
+    const result = await pool.query(
+      "SELECT id FROM users WHERE email = $1 AND email_verified = TRUE",
+      [email]
+    );
     if (result.rowCount) {
       const token = crypto.randomBytes(32).toString("hex");
       const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
@@ -480,7 +606,7 @@ app.post("/api/auth/password-reset/request", authRateLimit, requireCsrf, async (
         "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
         [userId, tokenHash, expiresAt]
       );
-      const resetUrl = resetPageUrl(token);
+      const resetUrl = authActionUrl("reset-password.html", token);
       try {
         await mailer.sendMail({
           from: process.env.SMTP_FROM,
@@ -799,12 +925,14 @@ const publicFiles = new Map([
   ["/index.html", "index.html"],
   ["/profile.html", "profile.html"],
   ["/reset-password.html", "reset-password.html"],
+  ["/verify-email.html", "verify-email.html"],
   ["/saved-graphs.html", "saved-graphs.html"],
   ["/style.css", "style.css"],
   ["/code.js", "code.js"],
   ["/api.js", "api.js"],
   ["/profile.js", "profile.js"],
   ["/reset-password.js", "reset-password.js"],
+  ["/verify-email.js", "verify-email.js"],
   ["/saved-graphs.js", "saved-graphs.js"]
 ]);
 
@@ -865,6 +993,7 @@ if (require.main === module) {
 
 module.exports = {
   app,
+  pool,
   validateCoordinates,
   validateCredentials,
   validateEmail,

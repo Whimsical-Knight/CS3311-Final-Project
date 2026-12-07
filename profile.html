@@ -59,10 +59,15 @@
           </div>
         </form>
         <p id="reset-password-link" hidden><a class="page-link" href="reset-password.html">Forgot your password?</a></p>
+        <p id="email-verification-link" hidden><a class="page-link" href="verify-email.html">Resend verification email</a></p>
         <div id="account-panel" hidden>
           <p>Signed in as <strong id="account-display-name"></strong>
             (<span id="account-email-display"></span>).</p>
           <p>Account created: <span id="account-created-at"></span></p>
+          <p id="email-verification-notice" hidden>
+            This account needs email verification before the next sign-in.
+            <a class="page-link" href="verify-email.html">Open verification page</a>
+          </p>
           <form id="display-name-form" class="profile-form">
             <label for="account-display-name-edit">Display name</label>
             <input id="account-display-name-edit" name="displayName" type="text"
