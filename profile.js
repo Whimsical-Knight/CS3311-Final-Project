@@ -10,6 +10,8 @@ function selectAccountMode(mode) {
   accountMode = mode;
   const isRegistration = mode === "register";
   registrationFields.hidden = !isRegistration;
+  document.getElementById("remember-me-control").hidden = isRegistration;
+  document.getElementById("reset-password-link").hidden = isRegistration;
   document.getElementById("display-name").required = isRegistration;
   document.getElementById("account-password").autocomplete =
     isRegistration ? "new-password" : "current-password";
@@ -23,16 +25,24 @@ function selectAccountMode(mode) {
 }
 
 function displayAccount(user) {
+  const isLoggedIn = Boolean(user);
   accountForm.hidden = Boolean(user);
   document.querySelector(".auth-mode-buttons").hidden = Boolean(user);
   accountPanel.hidden = !user;
+  document.getElementById("remember-me-control").hidden =
+    isLoggedIn || accountMode !== "login";
+  document.getElementById("reset-password-link").hidden =
+    isLoggedIn || accountMode !== "login";
   if (!user) {
     document.getElementById("saved-graph-count").textContent = "—";
     document.getElementById("saved-dataset-count").textContent = "—";
+    document.getElementById("account-created-at").textContent = "";
     return;
   }
   document.getElementById("account-display-name").textContent = user.display_name;
   document.getElementById("account-email-display").textContent = user.email;
+  document.getElementById("account-created-at").textContent =
+    new Date(user.created_at).toLocaleDateString();
   document.getElementById("account-display-name-edit").value = user.display_name;
   document.getElementById("saved-graph-count").textContent = user.graph_count;
   document.getElementById("saved-dataset-count").textContent = user.dataset_count;
@@ -62,6 +72,8 @@ accountForm.addEventListener("submit", async event => {
   };
   if (accountMode === "register") {
     body.displayName = document.getElementById("display-name").value;
+  } else {
+    body.rememberMe = document.getElementById("remember-me").checked;
   }
 
   try {
@@ -93,6 +105,30 @@ document.getElementById("display-name-form").addEventListener("submit", async ev
   } catch (error) {
     console.error("Unable to update account profile.", error);
     profileStatus.textContent = error.message;
+  }
+});
+document.getElementById("change-password-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submitButton = form.querySelector("button[type=submit]");
+  submitButton.disabled = true;
+  profileStatus.textContent = "Updating password…";
+  const body = {
+    currentPassword: document.getElementById("current-password").value,
+    newPassword: document.getElementById("new-password").value,
+    confirmPassword: document.getElementById("confirm-password").value
+  };
+  try {
+    const { user } = await DataUnicornApi.post("/api/auth/password", body);
+    DataUnicornApi.invalidateCsrfToken();
+    displayAccount(user);
+    form.reset();
+    profileStatus.textContent = "Your password was changed. Other active sessions have been signed out.";
+  } catch (error) {
+    console.error("Unable to change account password.", error);
+    profileStatus.textContent = error.message;
+  } finally {
+    submitButton.disabled = false;
   }
 });
 document.getElementById("logout-button").addEventListener("click", async () => {

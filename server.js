@@ -8,11 +8,19 @@ const express = require("express");
 const { rateLimit } = require("express-rate-limit");
 const session = require("express-session");
 const helmet = require("helmet");
+const nodemailer = require("nodemailer");
 const { Pool } = require("pg");
 
 const PORT = Number(process.env.PORT || 3000);
 const SESSION_SECRET = process.env.SESSION_SECRET;
 const SESSION_COOKIE = "data_unicorn.sid";
+const REMEMBER_COOKIE = "data_unicorn.remember";
+const DEFAULT_SESSION_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const REMEMBER_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
+const LOGIN_ATTEMPT_WINDOW_MINUTES = 10;
+const LOGIN_LOCKOUT_MINUTES = 10;
+const MAX_LOGIN_ATTEMPTS = 5;
+const RESET_TOKEN_LIFETIME_MINUTES = 30;
 const MAX_OBSERVATIONS = 10000;
 const ROOT = __dirname;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -58,7 +66,7 @@ app.use(session({
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    maxAge: DEFAULT_SESSION_MAX_AGE,
     path: "/"
   }
 }));
@@ -106,6 +114,23 @@ function requireObject(value) {
   }
 }
 
+function validateEmail(value) {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new HttpError(400, "Enter a valid email address.");
+  }
+  return email;
+}
+
+function validatePassword(value, label = "Password") {
+  if (typeof value !== "string" ||
+      Buffer.byteLength(value, "utf8") < 12 ||
+      Buffer.byteLength(value, "utf8") > 72) {
+    throw new HttpError(400, `${label} must be between 12 and 72 UTF-8 bytes.`);
+  }
+  return value;
+}
+
 function validateName(value, label) {
   if (typeof value !== "string" || !value.trim() || value.trim().length > 60) {
     throw new HttpError(400, `${label} must contain between 1 and 60 characters.`);
@@ -136,15 +161,8 @@ function validateUuid(value) {
 
 function validateCredentials(body, isRegistration) {
   requireObject(body);
-  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new HttpError(400, "Enter a valid email address.");
-  }
-  if (typeof body.password !== "string" ||
-      Buffer.byteLength(body.password, "utf8") < 12 ||
-      Buffer.byteLength(body.password, "utf8") > 72) {
-    throw new HttpError(400, "Password must be between 12 and 72 UTF-8 bytes.");
-  }
+  const email = validateEmail(body.email);
+  const password = validatePassword(body.password);
   let displayName;
   if (isRegistration) {
     displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
@@ -152,7 +170,97 @@ function validateCredentials(body, isRegistration) {
       throw new HttpError(400, "Display name must contain between 1 and 40 characters.");
     }
   }
-  return { email, password: body.password, displayName };
+  return { email, password, displayName };
+}
+
+function cookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/"
+  };
+}
+
+function setRememberCookie(res, token, expiresAt) {
+  res.cookie(REMEMBER_COOKIE, token, {
+    ...cookieOptions(),
+    expires: expiresAt
+  });
+}
+
+function clearRememberCookie(res) {
+  res.clearCookie(REMEMBER_COOKIE, cookieOptions());
+}
+
+function clearSessionCookie(res) {
+  res.clearCookie(SESSION_COOKIE, cookieOptions());
+}
+
+function readRememberToken(req) {
+  const cookieHeader = req.get("Cookie") || "";
+  const match = cookieHeader.match(/(?:^|;\s*)data_unicorn\.remember=([a-f0-9]{64})(?:;|$)/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+async function revokeRememberToken(token) {
+  if (!token || !/^[a-f0-9]{64}$/i.test(token)) {
+    return;
+  }
+  await pool.query("DELETE FROM remember_tokens WHERE token_hash = $1", [
+    crypto.createHash("sha256").update(token).digest("hex")
+  ]);
+}
+
+async function createRememberToken(userId) {
+  await pool.query("DELETE FROM remember_tokens WHERE expires_at <= NOW()");
+  const token = crypto.randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + REMEMBER_MAX_AGE);
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  await pool.query(
+    "INSERT INTO remember_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+    [userId, tokenHash, expiresAt]
+  );
+  return { token, expiresAt };
+}
+
+async function restoreRememberedSession(req, res, next) {
+  if (req.session.userId) {
+    return next();
+  }
+  const token = readRememberToken(req);
+  if (!token) {
+    if (/(?:^|;\s*)data_unicorn\.remember=/.test(req.get("Cookie") || "")) {
+      clearRememberCookie(res);
+    }
+    return next();
+  }
+
+  try {
+    const replacementToken = crypto.randomBytes(32).toString("hex");
+    const expiresAt = new Date(Date.now() + REMEMBER_MAX_AGE);
+    const result = await pool.query(
+      `UPDATE remember_tokens
+       SET token_hash = $1, expires_at = $2
+       WHERE token_hash = $3 AND expires_at > NOW()
+       RETURNING user_id`,
+      [
+        crypto.createHash("sha256").update(replacementToken).digest("hex"),
+        expiresAt,
+        crypto.createHash("sha256").update(token).digest("hex")
+      ]
+    );
+    if (!result.rowCount) {
+      clearRememberCookie(res);
+      return next();
+    }
+
+    await regenerateSession(req, result.rows[0].user_id);
+    setRememberCookie(res, replacementToken, expiresAt);
+    return next();
+  } catch (error) {
+    return next(error);
+  }
 }
 
 function regenerateSession(req, userId) {
@@ -174,6 +282,60 @@ function destroySession(req) {
     req.session.destroy(error => error ? reject(error) : resolve());
   });
 }
+
+function createMailTransport() {
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
+  if (!SMTP_HOST || !SMTP_FROM) {
+    throw new HttpError(503, "Password reset email is not configured. Contact the administrator.");
+  }
+  if (Boolean(SMTP_USER) !== Boolean(SMTP_PASSWORD)) {
+    throw new HttpError(503, "Password reset email credentials are incomplete. Contact the administrator.");
+  }
+  const port = Number(SMTP_PORT || 465);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new HttpError(503, "Password reset email settings are invalid. Contact the administrator.");
+  }
+  return nodemailer.createTransport({
+    host: SMTP_HOST,
+    port,
+    secure: process.env.SMTP_SECURE === "true",
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
+    auth: SMTP_USER && SMTP_PASSWORD ? { user: SMTP_USER, pass: SMTP_PASSWORD } : undefined
+  });
+}
+
+function resetPageUrl(token) {
+  let baseUrl;
+  try {
+    baseUrl = new URL(process.env.APP_BASE_URL || "http://localhost:3000");
+  } catch {
+    throw new HttpError(503, "The password reset link is not configured. Contact the administrator.");
+  }
+  if (!["http:", "https:"].includes(baseUrl.protocol) ||
+      baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash ||
+      (process.env.NODE_ENV === "production" && baseUrl.protocol !== "https:")) {
+    throw new HttpError(503, "The password reset link is not configured securely. Contact the administrator.");
+  }
+  return new URL(`/reset-password.html?token=${encodeURIComponent(token)}`, baseUrl).toString();
+}
+
+async function revokeUserSessions(client, userId, exceptSessionId) {
+  if (exceptSessionId) {
+    await client.query(
+      "DELETE FROM user_sessions WHERE sess->>'userId' = $1 AND sid <> $2",
+      [userId, exceptSessionId]
+    );
+  } else {
+    await client.query(
+      "DELETE FROM user_sessions WHERE sess->>'userId' = $1",
+      [userId]
+    );
+  }
+}
+
+app.use(restoreRememberedSession);
 
 function sendAccount(req, res) {
   return pool.query(
@@ -233,17 +395,224 @@ app.post("/api/auth/login", authRateLimit, requireCsrf, async (req, res, next) =
   try {
     const { email, password } = validateCredentials(req.body, false);
     const result = await pool.query(
-      "SELECT id, password_hash FROM users WHERE email = $1",
+      `SELECT id, password_hash, locked_until
+       FROM users WHERE email = $1`,
       [email]
     );
     const user = result.rows[0];
+    if (user?.locked_until && new Date(user.locked_until) > new Date()) {
+      return res.status(429).json({
+        error: `Too many failed sign-in attempts. Try again in ${LOGIN_LOCKOUT_MINUTES} minutes.`
+      });
+    }
     if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+      if (user) {
+        const failure = await pool.query(
+          `UPDATE users
+           SET failed_login_attempts = CASE
+                 WHEN last_failed_login_at IS NULL
+                   OR last_failed_login_at < NOW() - ($3::double precision * INTERVAL '1 minute')
+                 THEN 1 ELSE failed_login_attempts + 1
+               END,
+               last_failed_login_at = NOW(),
+               locked_until = CASE
+                 WHEN (CASE
+                   WHEN last_failed_login_at IS NULL
+                     OR last_failed_login_at < NOW() - ($3::double precision * INTERVAL '1 minute')
+                   THEN 1 ELSE failed_login_attempts + 1
+                 END) >= $2
+                 THEN NOW() + ($4::double precision * INTERVAL '1 minute')
+                 ELSE NULL
+               END
+           WHERE id = $1
+           RETURNING locked_until`,
+          [
+            user.id,
+            MAX_LOGIN_ATTEMPTS,
+            LOGIN_ATTEMPT_WINDOW_MINUTES,
+            LOGIN_LOCKOUT_MINUTES
+          ]
+        );
+        if (failure.rows[0]?.locked_until) {
+          return res.status(429).json({
+            error: `Too many failed sign-in attempts. Try again in ${LOGIN_LOCKOUT_MINUTES} minutes.`
+          });
+        }
+      }
       return res.status(401).json({ error: "Email or password is incorrect." });
     }
+    await pool.query(
+      `UPDATE users SET failed_login_attempts = 0, last_failed_login_at = NULL,
+       locked_until = NULL WHERE id = $1`,
+      [user.id]
+    );
     await regenerateSession(req, user.id);
+    const priorToken = readRememberToken(req);
+    if (req.body.rememberMe === true) {
+      await revokeRememberToken(priorToken);
+      const { token, expiresAt } = await createRememberToken(user.id);
+      setRememberCookie(res, token, expiresAt);
+    } else {
+      await revokeRememberToken(priorToken);
+      clearRememberCookie(res);
+    }
     return sendAccount(req, res);
   } catch (error) {
     return next(error);
+  }
+});
+
+app.post("/api/auth/password-reset/request", authRateLimit, requireCsrf, async (req, res, next) => {
+  try {
+    requireObject(req.body);
+    const email = validateEmail(req.body.email);
+    const mailer = createMailTransport();
+    resetPageUrl("token");
+    await pool.query("DELETE FROM password_reset_tokens WHERE expires_at <= NOW()");
+    const result = await pool.query("SELECT id FROM users WHERE email = $1", [email]);
+    if (result.rowCount) {
+      const token = crypto.randomBytes(32).toString("hex");
+      const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+      const userId = result.rows[0].id;
+      const expiresAt = new Date(Date.now() + RESET_TOKEN_LIFETIME_MINUTES * 60 * 1000);
+      await pool.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [userId]);
+      await pool.query(
+        "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+        [userId, tokenHash, expiresAt]
+      );
+      const resetUrl = resetPageUrl(token);
+      try {
+        await mailer.sendMail({
+          from: process.env.SMTP_FROM,
+          to: email,
+          subject: "Reset your Data Unicorn password",
+          text: `Use this one-time link to reset your password. It expires in ${RESET_TOKEN_LIFETIME_MINUTES} minutes:\n\n${resetUrl}\n\nIf you did not request this, you can ignore this message.`,
+          html: `<p>Use this one-time link to reset your password. It expires in ${RESET_TOKEN_LIFETIME_MINUTES} minutes:</p><p><a href="${resetUrl}">Reset your password</a></p><p>If you did not request this, you can ignore this message.</p>`
+        });
+      } catch (error) {
+        console.error("Password reset email delivery failed.", error);
+        try {
+          await pool.query("DELETE FROM password_reset_tokens WHERE token_hash = $1", [tokenHash]);
+        } catch (cleanupError) {
+          console.error("Unable to remove the undelivered password reset token.", cleanupError);
+        }
+        throw new HttpError(503, "Could not send a password reset email right now. Please try again later.");
+      }
+    }
+    return res.json({
+      message: "If an account exists for that email, a password reset link has been sent."
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post("/api/auth/password-reset/confirm", authRateLimit, requireCsrf, async (req, res, next) => {
+  let client;
+  let transactionActive = false;
+  try {
+    requireObject(req.body);
+    const token = req.body.token;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/i.test(token)) {
+      throw new HttpError(400, "This reset link is invalid or has expired. Request a new one.");
+    }
+    const password = validatePassword(req.body.newPassword, "New password");
+    if (password !== req.body.confirmPassword) {
+      throw new HttpError(400, "The new passwords do not match.");
+    }
+    client = await pool.connect();
+    await client.query("BEGIN");
+    transactionActive = true;
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const result = await client.query(
+      `SELECT user_id FROM password_reset_tokens
+       WHERE token_hash = $1 AND expires_at > NOW() FOR UPDATE`,
+      [tokenHash]
+    );
+    if (!result.rowCount) {
+      await client.query("ROLLBACK");
+      transactionActive = false;
+      throw new HttpError(400, "This reset link is invalid or has expired. Request a new one.");
+    }
+    const userId = result.rows[0].user_id;
+    const passwordHash = await bcrypt.hash(password, 12);
+    await client.query(
+      `UPDATE users SET password_hash = $1, failed_login_attempts = 0,
+       last_failed_login_at = NULL, locked_until = NULL WHERE id = $2`,
+      [passwordHash, userId]
+    );
+    await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [userId]);
+    await client.query("DELETE FROM remember_tokens WHERE user_id = $1", [userId]);
+    await revokeUserSessions(client, userId);
+    await client.query("COMMIT");
+    transactionActive = false;
+    await destroySession(req);
+    clearSessionCookie(res);
+    clearRememberCookie(res);
+    return res.json({ message: "Password updated. Please log in with your new password." });
+  } catch (error) {
+    if (transactionActive && client) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Password reset transaction rollback failed.", rollbackError);
+      }
+    }
+    return next(error);
+  } finally {
+    client?.release();
+  }
+});
+
+app.post("/api/auth/password", requireCsrf, requireUser, async (req, res, next) => {
+  let client;
+  let transactionActive = false;
+  try {
+    requireObject(req.body);
+    const currentPassword = typeof req.body.currentPassword === "string" &&
+      Buffer.byteLength(req.body.currentPassword, "utf8") <= 72
+      ? req.body.currentPassword
+      : "";
+    const newPassword = validatePassword(req.body.newPassword, "New password");
+    if (newPassword !== req.body.confirmPassword) {
+      throw new HttpError(400, "The new passwords do not match.");
+    }
+    const result = await pool.query(
+      "SELECT password_hash FROM users WHERE id = $1",
+      [req.session.userId]
+    );
+    if (!result.rowCount || !(await bcrypt.compare(currentPassword, result.rows[0].password_hash))) {
+      throw new HttpError(400, "Current password is incorrect.");
+    }
+    const userId = req.session.userId;
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    client = await pool.connect();
+    await client.query("BEGIN");
+    transactionActive = true;
+    await client.query(
+      `UPDATE users SET password_hash = $1, failed_login_attempts = 0,
+       last_failed_login_at = NULL, locked_until = NULL WHERE id = $2`,
+      [passwordHash, userId]
+    );
+    await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [userId]);
+    await client.query("DELETE FROM remember_tokens WHERE user_id = $1", [userId]);
+    await revokeUserSessions(client, userId, req.sessionID);
+    await client.query("COMMIT");
+    transactionActive = false;
+    await regenerateSession(req, userId);
+    clearRememberCookie(res);
+    return sendAccount(req, res);
+  } catch (error) {
+    if (transactionActive && client) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Password change transaction rollback failed.", rollbackError);
+      }
+    }
+    return next(error);
+  } finally {
+    client?.release();
   }
 });
 
@@ -268,13 +637,10 @@ app.post("/api/auth/profile", requireCsrf, requireUser, async (req, res, next) =
 
 app.post("/api/auth/logout", requireCsrf, async (req, res, next) => {
   try {
+    await revokeRememberToken(readRememberToken(req));
     await destroySession(req);
-    res.clearCookie(SESSION_COOKIE, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/"
-    });
+    clearSessionCookie(res);
+    clearRememberCookie(res);
     return res.json({ ok: true });
   } catch (error) {
     return next(error);
@@ -432,11 +798,13 @@ app.delete("/api/datasets/:id", requireCsrf, requireUser, async (req, res, next)
 const publicFiles = new Map([
   ["/index.html", "index.html"],
   ["/profile.html", "profile.html"],
+  ["/reset-password.html", "reset-password.html"],
   ["/saved-graphs.html", "saved-graphs.html"],
   ["/style.css", "style.css"],
   ["/code.js", "code.js"],
   ["/api.js", "api.js"],
   ["/profile.js", "profile.js"],
+  ["/reset-password.js", "reset-password.js"],
   ["/saved-graphs.js", "saved-graphs.js"]
 ]);
 
@@ -499,5 +867,7 @@ module.exports = {
   app,
   validateCoordinates,
   validateCredentials,
-  validateName
+  validateEmail,
+  validateName,
+  validatePassword
 };

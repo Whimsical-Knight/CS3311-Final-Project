@@ -7,7 +7,9 @@ const test = require("node:test");
 const {
   validateCoordinates,
   validateCredentials,
-  validateName
+  validateEmail,
+  validateName,
+  validatePassword
 } = require("../server");
 
 test("validates and normalizes registration credentials", () => {
@@ -35,6 +37,14 @@ test("rejects short passwords and invalid email addresses", () => {
     email: "not-an-email",
     password: "a-very-long-password"
   }, false), { status: 400 });
+});
+
+test("normalizes emails and enforces password byte limits", () => {
+  assert.equal(validateEmail(" Explorer@Example.com "), "explorer@example.com");
+  assert.throws(() => validateEmail("invalid"), { status: 400 });
+  assert.equal(validatePassword("long-enough-password"), "long-enough-password");
+  assert.throws(() => validatePassword("short"), { status: 400 });
+  assert.throws(() => validatePassword("é".repeat(37)), { status: 400 });
 });
 
 test("validates paired finite numeric observations", () => {

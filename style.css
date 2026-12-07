@@ -933,6 +933,27 @@ h3 {
   font: inherit;
 }
 
+.remember-me-control {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.remember-me-control[hidden] {
+  display: none;
+}
+
+.remember-me-control input[type="checkbox"] {
+  min-height: 1rem;
+  width: 1rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.remember-me-control label {
+  font-weight: 400;
+}
+
 /* Reusable action row and primary/secondary button variants. */
 .page-actions {
   display: flex;

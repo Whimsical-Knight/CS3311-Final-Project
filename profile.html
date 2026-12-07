@@ -50,19 +50,40 @@
           <label for="account-password">Password</label>
           <input id="account-password" name="password" type="password" minlength="12"
             autocomplete="new-password" required>
+          <div class="remember-me-control" id="remember-me-control" hidden>
+            <input id="remember-me" name="rememberMe" type="checkbox">
+            <label for="remember-me">Remember me for 30 days</label>
+          </div>
           <div class="page-actions">
             <button class="primary-button" id="account-submit" type="submit">Create account</button>
           </div>
         </form>
+        <p id="reset-password-link" hidden><a class="page-link" href="reset-password.html">Forgot your password?</a></p>
         <div id="account-panel" hidden>
           <p>Signed in as <strong id="account-display-name"></strong>
             (<span id="account-email-display"></span>).</p>
+          <p>Account created: <span id="account-created-at"></span></p>
           <form id="display-name-form" class="profile-form">
             <label for="account-display-name-edit">Display name</label>
             <input id="account-display-name-edit" name="displayName" type="text"
               maxlength="40" autocomplete="nickname" required>
             <div class="page-actions">
               <button class="primary-button" type="submit">Update profile</button>
+            </div>
+          </form>
+          <h3>Change password</h3>
+          <form id="change-password-form" class="profile-form">
+            <label for="current-password">Current password</label>
+            <input id="current-password" name="currentPassword" type="password"
+              autocomplete="current-password" required>
+            <label for="new-password">New password</label>
+            <input id="new-password" name="newPassword" type="password" minlength="12"
+              autocomplete="new-password" required>
+            <label for="confirm-password">Confirm new password</label>
+            <input id="confirm-password" name="confirmPassword" type="password" minlength="12"
+              autocomplete="new-password" required>
+            <div class="page-actions">
+              <button class="primary-button" type="submit">Change password</button>
             </div>
           </form>
           <div class="page-actions">
