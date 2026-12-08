@@ -20,10 +20,10 @@ Data Unicorn is a browser-based data graphing app with a Node.js API and Postgre
 
    ```powershell
    npm install
-   Copy-Item .env.example .env
+   if (-not (Test-Path .env)) { New-Item .env -ItemType File }
    ```
 
-3. Edit `.env` and set `DATABASE_URL` and a private random `SESSION_SECRET` of at least 32 characters. Configure the `SMTP_*` settings and `APP_BASE_URL` for account verification and password-reset email. Generate a secret with:
+3. Add `DATABASE_URL` and a private random `SESSION_SECRET` of at least 32 characters to `.env`. For local development, set `NODE_ENV=development`, `PORT=3000`, and `APP_BASE_URL=http://localhost:3000`. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and `SMTP_FROM` (plus `SMTP_USER` and `SMTP_PASSWORD` if required by your provider) to enable account verification and password-reset email. Generate a secret with:
 
    ```powershell
    node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
@@ -54,7 +54,7 @@ Existing browser-only profiles and saved graphs are not imported automatically. 
 
 Set `DATABASE_URL`, a unique `SESSION_SECRET` of at least 32 characters, `NODE_ENV=production`, and `PORT` in the hosting environment or secret manager. Production startup requires an HTTPS `APP_BASE_URL` and valid `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and `SMTP_FROM`; configure `SMTP_USER`/`SMTP_PASSWORD` when required by the provider. Use the exact public origin in `APP_BASE_URL`, without credentials, query, or fragment. Serve the app over HTTPS. If a single trusted HTTPS reverse proxy sits in front of Node, set `TRUST_PROXY=1` so Express can correctly set secure session cookies. Do not expose the database or commit `.env` or provider credentials.
 
-Existing accounts are intentionally required to verify their email at their next sign-in; communicate this before deployment. Make sure users can access the registered inbox and that SMTP delivery and HTTPS are operational before switching production traffic. The checked-in `.env.example` is for local development only and is not a production configuration.
+Existing accounts are intentionally required to verify their email at their next sign-in; communicate this before deployment. Make sure users can access the registered inbox and that SMTP delivery and HTTPS are operational before switching production traffic. Keep environment values in `.env` locally or in the hosting provider's secret manager; do not commit credentials.
 
 ## Tests
 

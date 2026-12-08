@@ -29,7 +29,7 @@ const app = express();
 const PgSessionStore = connectPgSimple(session);
 
 if (!process.env.DATABASE_URL) {
-  throw new Error("DATABASE_URL is required. Copy .env.example to .env and configure PostgreSQL.");
+  throw new Error("DATABASE_URL is required. Set it in .env and configure PostgreSQL.");
 }
 if (!SESSION_SECRET || SESSION_SECRET.length < 32) {
   throw new Error("SESSION_SECRET must contain at least 32 characters.");
