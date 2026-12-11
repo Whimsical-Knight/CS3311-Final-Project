@@ -12,53 +12,39 @@ Accounts, sessions, saved graphs, and saved datasets are stored in PostgreSQL.
 
 ## Setup
 
-1. Create a PostgreSQL database and user:
+For an existing deployment, configure the server and database once. The application reads secrets injected at runtime from environment variables, such as `DATABASE_URL` and `SESSION_SECRET`; no `.env` file is required.
 
-   ```sql
-   CREATE ROLE data_unicorn LOGIN PASSWORD 'use-a-unique-local-password';
-   CREATE DATABASE data_unicorn OWNER data_unicorn;
-   ```
-
-2. Install dependencies:
+1. Install dependencies:
 
    ```powershell
    npm install
    ```
 
-3. Create `.env` in the project folder:
-
-   ```dotenv
-   DATABASE_URL=postgres://data_unicorn:use-a-unique-local-password@localhost:5432/data_unicorn
-   SESSION_SECRET=replace-with-a-random-secret-of-at-least-32-characters
-   NODE_ENV=development
-   PORT=3000
-   APP_BASE_URL=http://localhost:3000
-   SMTP_HOST=smtp.example.com
-   SMTP_PORT=465
-   SMTP_SECURE=true
-   SMTP_FROM=Data Unicorn <no-reply@example.com>
-   SMTP_USER=your-smtp-username
-   SMTP_PASSWORD=your-smtp-password
-   ```
-
-   Generate `SESSION_SECRET` with:
-
-   ```powershell
-   node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
-   ```
-
-   Remove `SMTP_USER` and `SMTP_PASSWORD` if your SMTP provider does not require authentication.
-
-4. Create the database tables and start the server:
+2. Create or initialize the database tables:
 
    ```powershell
    npm run db:migrate
+   ```
+
+   This uses the injected `DATABASE_URL`.
+
+3. Start the server with your runtime environment variables or secret manager:
+
+   ```powershell
    npm start
    ```
 
-5. Open [http://localhost:3000](http://localhost:3000).
+4. Open the server's public URL.
 
 Do not open the HTML files directly; the app requires the Node.js server and PostgreSQL database.
+
+For local development only, create a `.env` file with `DATABASE_URL`, `SESSION_SECRET`, `NODE_ENV=development`, `PORT=3000`, `APP_BASE_URL=http://localhost:3000`, and the SMTP variables. Generate a local session secret with:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+```
+
+If Doppler or another secret manager injects these variables at runtime, do not create `.env`.
 
 ## Features
 
@@ -91,7 +77,7 @@ The integration test uses a temporary database schema and fake SMTP server.
 
 ## Production
 
-Set `DATABASE_URL`, `SESSION_SECRET`, `NODE_ENV=production`, `PORT`, `APP_BASE_URL`, and the SMTP variables in the hosting environment or secret manager.
+Inject `DATABASE_URL`, `SESSION_SECRET`, `NODE_ENV=production`, `PORT`, `APP_BASE_URL`, and the SMTP variables through Doppler or another secret manager. No `.env` file is needed when these values are available to the server process at runtime.
 
 - Use an HTTPS URL for `APP_BASE_URL`.
 - Use a unique session secret of at least 32 characters.
